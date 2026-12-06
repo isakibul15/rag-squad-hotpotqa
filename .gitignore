@@ -1,0 +1,34 @@
+# Course handouts (not ours to redistribute)
+Lab 2 Instructions.pdf
+Lab 2 Instructions.pptx
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+
+# Data, caches, model weights
+data/
+*.faiss
+*.index
+*.pt
+*.bin
+*.safetensors
+.cache/
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.bbl
+*.blg
+
+# OS
+.DS_Store

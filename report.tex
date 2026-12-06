@@ -1,0 +1,62 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath,amssymb}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\graphicspath{{artifacts/local/figures/}}
+\hypersetup{colorlinks=true,linkcolor=blue!55!black,urlcolor=blue!55!black}
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{0pt}
+\setlist[itemize]{topsep=3pt,itemsep=2pt}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{ID2223 Lab 2}
+\rhead{RAG on SQuAD and HotPotQA}
+\cfoot{\thepage}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\fig}[3]{\begin{figure}[htbp]\centering\includegraphics[width=#2\linewidth]{#1}\caption{#3}\end{figure}}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{28mm}
+{\Large KTH Royal Institute of Technology\par}
+\vspace{8mm}
+{\large ID2223 Scalable Machine Learning and Deep Learning\par}
+\vspace{20mm}
+{\Huge\bfseries Lab 2: Retrieval-Augmented Generation\par}
+\vspace{6mm}
+{\LARGE Single-hop and multi-hop question answering on SQuAD and HotPotQA\par}
+\vspace{20mm}
+{\large Report on chunking, embedding, retrieval, prompting and evaluation\par}
+\vfill
+\begin{tabular}{rl}
+Group: & Group Skibzz\\[3mm]
+Students: & Md Ahsanul Karim, \texttt{makari@kth.se}\\
+ & Md Sakibul Islam, \texttt{msis3@kth.se}\\
+ & Rong Jin, \texttt{rongjin@kth.se}\\[5mm]
+Date: & \today\\[5mm]
+Notebook: & \texttt{ID2223\_Lab2\_RAG.ipynb}\\
+Hardware: & Google Colab, NVIDIA Tesla T4\\
+\end{tabular}
+\vspace{25mm}
+\end{titlepage}
+
+\setcounter{tocdepth}{1}
+\tableofcontents
+\newpage
+
+\end{document}
