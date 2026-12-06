@@ -1,5 +1,5 @@
 \documentclass[11pt,a4paper]{article}
-\usepackage[margin=24mm]{geometry}
+\usepackage[margin=17mm,top=16mm,bottom=16mm,headsep=5mm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
@@ -16,17 +16,28 @@
 \usepackage{fancyhdr}
 \graphicspath{{artifacts/local/figures/}}
 \hypersetup{colorlinks=true,linkcolor=blue!55!black,urlcolor=blue!55!black}
-\setlength{\parskip}{6pt}
+\setlength{\parskip}{3pt}
 \setlength{\parindent}{0pt}
-\setlist[itemize]{topsep=3pt,itemsep=2pt}
+\setlist[itemize]{topsep=2pt,itemsep=1pt,leftmargin=14pt}
 \setlength{\headheight}{14pt}
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{ID2223 Lab 2}
 \rhead{RAG on SQuAD and HotPotQA}
 \cfoot{\thepage}
-\captionsetup{font=small,labelfont=bf}
-\newcommand{\fig}[3]{\begin{figure}[htbp]\centering\includegraphics[width=#2\linewidth]{#1}\caption{#3}\end{figure}}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\makeatletter
+\renewcommand\paragraph{\@startsection{paragraph}{4}{0pt}{4pt plus 1pt}{1pt}{\normalfont\bfseries}}
+\renewcommand\section{\@startsection{section}{1}{0pt}{8pt plus 2pt}{4pt}{\normalfont\large\bfseries}}
+\makeatother
+\setlength{\textfloatsep}{8pt plus 2pt}
+\setlength{\floatsep}{6pt plus 2pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+\newcommand{\fig}[3]{\begin{figure}[htbp]\centering\includegraphics[width=#2\linewidth]{#1}\caption{#3}\label{fig:#1}\end{figure}}
+\newcommand{\sys}[1]{\texttt{#1}}
 
 \begin{document}
 
@@ -49,14 +60,188 @@ Students: & Md Ahsanul Karim, \texttt{makari@kth.se}\\
  & Md Sakibul Islam, \texttt{msis3@kth.se}\\
  & Rong Jin, \texttt{rongjin@kth.se}\\[5mm]
 Date: & \today\\[5mm]
-Notebook: & \texttt{ID2223\_Lab2\_RAG.ipynb}\\
+Notebook: & \texttt{ID2223\_Lab\_Session\_3.ipynb}\\
 Hardware: & Google Colab, NVIDIA Tesla T4\\
 \end{tabular}
 \vspace{25mm}
 \end{titlepage}
 
-\setcounter{tocdepth}{1}
-\tableofcontents
-\newpage
+\section{Introduction}
+We built a retrieval-augmented generation (RAG) system for SQuAD v1.1, where each answer sits in one passage, and HotpotQA, where most questions need two paragraphs. We evaluate on 300 SQuAD dev questions over all 48 dev articles and on 200 HotpotQA distractor questions (170 bridge, 30 comparison) over 4,955 paragraphs. Chunks are embedded with \texttt{sentence-transformers} and stored in Chroma, and the reader is Qwen2.5-3B-Instruct served by vLLM with greedy decoding.
+
+Answers are scored by exact match (EM), token F1 and lenient accuracy (Acc), which counts a prediction as correct when it contains the gold answer. Acc is our main metric because the small reader is often right but wordy. A retrieved chunk is a hit when it overlaps gold evidence. \emph{Recall at $k$} is the share of a question's gold evidence found in the top $k$ chunks, the \emph{all-gold rate} is the share of questions where all of it was found (on HotpotQA, both paragraphs), and MRR is the mean reciprocal rank of the first hit. All results come from one notebook run on a Colab T4, except the long-context ablation, which comes from an earlier complete run of the same code.
+
+\section{Retrieval comparison (Tasks 1--3)}
+\paragraph{Chunking strategies:}
+Besides the given paragraph chunker, we implemented sentence groups with overlap (\sys{sent1}, \sys{sent3\_ov1}) and character windows with overlap (\sys{char300\_ov50}, \sys{char1000\_ov0}, \sys{char1000\_ov200}). Windows end at the last whitespace so that no word is cut.
+
+\paragraph{What goes wrong at chunk boundaries?}
+A boundary can split the evidence so that no single chunk contains the answer sentence. It can also separate a fact from its subject: a chunk that begins with ``He'' or ``The band'' no longer says who it is about. Overlap repeats the text around each boundary, so evidence lying on a boundary still appears whole in at least one chunk. The price is more chunks to index and near-duplicate hits in the top $k$.
+
+\paragraph{Embedding models and prefixes:}
+We tested MiniLM-L6, BGE-small and E5-small with all six chunkers on both datasets. E5 expects ``\texttt{query: }'' and ``\texttt{passage: }'' prefixes, and BGE an instruction prefix on queries. The prefix tells the model whether it is encoding a short question or a long passage. Without it, queries are embedded like passages. Nothing breaks, but retrieval should get worse; we always used the prefixes, so we did not measure the drop.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Dense retrieval with the top 5 chunks (top: chunkers with E5-small; bottom: embedders with paragraph chunks). On SQuAD, recall and the all-gold rate are the same. Characters: amount of text retrieved. Build: indexing time in seconds on a T4.}
+\label{tab:retrieval}
+\begin{tabular}{llrrrrrrr}
+\toprule
+& & \multicolumn{4}{c}{SQuAD} & \multicolumn{3}{c}{HotpotQA} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-9}
+Embedder & Chunker & Recall & MRR & Characters & Build & Recall & All-gold & Characters \\
+\midrule
+E5-small & \sys{sent1} & \textbf{.913} & .795 & 861 & 23.6 & .820 & .655 & 697 \\
+E5-small & \sys{sent3\_ov1} & .907 & \textbf{.816} & 2,427 & 23.4 & .858 & .715 & 1,628 \\
+E5-small & \sys{paragraph} & .907 & .797 & 4,039 & 13.5 & \textbf{.882} & \textbf{.765} & 2,420 \\
+E5-small & \sys{char300\_ov50} & .883 & .763 & 1,479 & 20.5 & .865 & .730 & 1,297 \\
+E5-small & \sys{char1000\_ov0} & .850 & .742 & 4,938 & 13.5 & .882 & .765 & 2,319 \\
+E5-small & \sys{char1000\_ov200} & .887 & .768 & 4,949 & 16.2 & .882 & .765 & 2,322 \\
+\midrule
+MiniLM & \sys{paragraph} & .847 & .725 & 3,769 & 7.0 & .745 & .515 & 2,395 \\
+BGE-small & \sys{paragraph} & .867 & .775 & 3,767 & 13.1 & .878 & .760 & 2,451 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Which chunker and embedder work best?}
+E5-small is the strongest embedder on both datasets (Table~\ref{tab:retrieval}), with BGE-small close behind on HotpotQA. MiniLM indexes faster but is 6 points behind on SQuAD and 25 points behind in the HotpotQA all-gold rate. On SQuAD the top three chunkers are within one point, and we chose \sys{sent3\_ov1}, which has the best MRR. HotpotQA paragraphs are short (546 characters on average), so we use them as they are. Overlap helps on SQuAD with every embedder (for E5, .850 without and .887 with overlap), since the long articles put many answers on window boundaries. On HotpotQA it makes no difference.
+
+\fig{retrieval_budget.png}{0.80}{Recall as a function of the amount of text retrieved (E5-small). Each marker is one $k\in\{1,3,5,10,20\}$; the x-position is $k$ times the mean chunk length.}
+
+\paragraph{How do the strategies compare at a similar amount of text?}
+At a fixed $k$, larger chunks look better because they return more text. Compared at the same number of characters (Figure~\ref{fig:retrieval_budget.png}), the ranking reverses. With about 2,400 characters on SQuAD, paragraphs reach recall .860 and \sys{sent3\_ov1} .907, while single sentences reach .950 with only 1,700 characters. On HotpotQA, sentences reach an all-gold rate of .865 with 2,800 characters, against .765 for paragraphs with 2,400. We still kept larger chunks, because a single sentence can count as a hit without containing the needed fact, and is hard to read without its subject.
+
+\paragraph{Why is the all-gold rate lower than recall on HotpotQA?}
+Each question has two evidence paragraphs. Finding only one of them counts as 0.5 towards recall but as a miss for the all-gold rate, so with five chunks recall is .882 while the all-gold rate is .765. The second paragraph of a bridge question also tends to share few words with the question. ``In what year was the university where Sergei Aleksandrovich Tokarev was a professor founded?'' never mentions Moscow State University, so a single query embedding ranks that page low.
+
+\section{Question answering results (Tasks 4--5)}
+All systems share the reader and prompt and differ only in retrieval. Re-ranking scores the top 25 dense hits with the \texttt{ms-marco-MiniLM-L-6-v2} cross-encoder. Query rewriting lets the LLM write the search query, optionally fused with the original question's ranking by Reciprocal Rank Fusion (RRF). The hybrid retriever fuses BM25 and dense rankings with RRF, optionally followed by re-ranking. Table~\ref{tab:results} gives the final results for both datasets.
+
+\begin{table}[htbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\caption{Final results with $k=5$ unless stated. All-gold: share of questions whose context contains all gold evidence. Acc.\ found / Acc.\ missed: accuracy on questions where the evidence was or was not retrieved. Tokens: per question. Latency is for single questions (median and 95th percentile). GPU hours: batched run time scaled to the full dev set (10,570 SQuAD and 7,405 HotpotQA questions).}
+\label{tab:results}
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+System & EM & F1 & Acc & All-gold & \shortstack{Acc.\\found} & \shortstack{Acc.\\missed} & Tokens & \shortstack{Median\\(ms)} & \shortstack{95th pct.\\(ms)} & \shortstack{GPU\\hours} \\
+\midrule
+\multicolumn{11}{l}{\textit{SQuAD (300 questions)}} \\
+closed book & .067 & .154 & .107 & -- & -- & -- & 66 & 199 & 293 & 0.06 \\
+dense & .613 & .717 & .680 & .913 & .734 & .115 & 645 & 435 & 632 & 0.81 \\
+re-rank & .627 & .733 & .693 & .953 & .713 & .286 & 637 & 422 & 606 & 0.91 \\
+rewrite & .587 & .698 & .650 & .863 & .726 & .171 & 715 & 709 & 931 & 0.87 \\
+rewrite + RRF & .610 & .719 & .663 & .897 & .729 & .097 & 721 & 715 & 888 & 0.88 \\
+BM25 & .583 & .696 & .653 & .863 & .730 & .171 & 627 & 338 & 666 & 0.82 \\
+hybrid & .620 & .726 & .690 & .930 & .717 & .333 & 637 & 343 & 508 & 0.84 \\
+hybrid + re-rank & \textbf{.627} & \textbf{.741} & \textbf{.700} & \textbf{.970} & .708 & .444 & 636 & 413 & 683 & 0.94 \\
+oracle (gold only) & .657 & .795 & .740 & 1 & .740 & -- & 254 & 256 & 426 & 0.22 \\
+\midrule
+\multicolumn{11}{l}{\textit{HotpotQA (200 questions)}} \\
+closed book & .125 & .197 & .155 & -- & -- & -- & 74 & 195 & 430 & 0.05 \\
+dense & .375 & .498 & .400 & .765 & .471 & .170 & 729 & 502 & 728 & 0.70 \\
+dense $k=10$ & .375 & .511 & .415 & .860 & .442 & .250 & 1471 & 978 & 1342 & 1.91 \\
+re-rank & .365 & .491 & .395 & .725 & .469 & .200 & 724 & 509 & 706 & 0.79 \\
+rewrite & .365 & .480 & .395 & .695 & .475 & .213 & 850 & 897 & 1279 & 0.80 \\
+rewrite + RRF & .355 & .479 & .385 & .760 & .447 & .188 & 845 & 883 & 1295 & 0.81 \\
+BM25 & .290 & .403 & .320 & .470 & .500 & .160 & 728 & 425 & 640 & 0.76 \\
+hybrid & .350 & .471 & .375 & .695 & .453 & .197 & 718 & 451 & 718 & 0.75 \\
+hybrid + re-rank & .355 & .479 & .385 & .710 & .472 & .172 & 725 & 505 & 722 & 0.86 \\
+iterative (Sec.~6) & \textbf{.475} & \textbf{.610} & \textbf{.520} & \textbf{.895} & .559 & .190 & 2625 & 5854 & 7168 & 3.06 \\
+oracle (gold only) & .560 & .708 & .610 & 1 & .610 & -- & 315 & 286 & 428 & 0.25 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Which $k$, and does more context help?}
+We use $k=5$. On SQuAD, going from $k=5$ to $k=10$ raises the all-gold rate from .913 to .940 but lowers accuracy from .680 to .650. Accuracy on questions whose evidence was found falls steadily as $k$ grows (SQuAD: .749 at $k=1$ to .688 at $k=10$; HotpotQA: .561 at $k=2$ to .442 at $k=10$), so extra chunks distract the reader. On HotpotQA, $k=10$ still ends slightly ahead (.415 against .400) because it finds both paragraphs more often. Neighbour expansion reached similar coverage with $k=3$ but did not improve accuracy (.657 against .673).
+
+\paragraph{Which improvement helps most?}
+On SQuAD, re-ranking. It lifts the all-gold rate from .913 to .953 (.970 with hybrid retrieval), and hybrid retrieval with re-ranking has the best accuracy, .700. The cross-encoder reads question and passage together, which handles paraphrase better than separate embeddings. On HotpotQA no single-shot method beats plain dense retrieval. The bridge paragraph is not similar to the question, so ranking harder against the question pushes it further down. BM25 does worst (.470) because the HotpotQA distractors were chosen to share words with the question.
+
+\paragraph{Is retrieval worth its cost?}
+Without the evidence, accuracy is close to closed book, so nearly all of the gain comes from retrieval. Dense RAG costs 2.2 times the latency and about 12 times the GPU time of closed book, and multiplies accuracy by 6.4 on SQuAD and 2.6 on HotpotQA. Hybrid retrieval with re-ranking adds about 17\% GPU time for a 2-point gain, which is within one standard error. Query rewriting adds 60--80\% latency and lowers accuracy, so it is not worth it.
+
+\section{Error analysis}
+We reviewed every wrong answer of the best single-shot systems: hybrid retrieval with re-ranking on SQuAD (90 of 300 wrong) and dense $k=10$ on HotpotQA (117 of 200 wrong). Table~\ref{tab:errors} shows the four error types we found, each with a worked example.
+
+\begin{table}[!t]
+\centering\small
+\caption{The four error types, each with one example from our run.}
+\label{tab:errors}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{p{1.9cm}p{4.3cm}p{9.9cm}}
+\toprule
+Error type & What went wrong & Example \\
+\midrule
+Retrieval & The right text was not among the retrieved chunks, so the model had nothing to answer from. & ``The National Art Library at the V\&A is known by what other name?'' Correct: \emph{Word and Image Department}. Model: \emph{Theatre Museum}. All five chunks were other parts of the V\&A article, and the model copied the only other name it saw (``formerly the Theatre Museum''). \\
+Distraction & The right text was retrieved, but the chunks around it pulled the model to a wrong answer. & ``What types of engines are steam engines?'' Correct: \emph{external combustion}. Model: \emph{Reciprocating piston, steam turbines}. The right chunk was ranked 2nd, between four chunks about piston engines and turbines. \\
+Reasoning & The model had all the facts it needed but put them together wrongly. & ``What is the capacity of the stadium that is the home ground of the Lahore Eagles?'' Correct: \emph{27,000}. Model: \emph{Gaddafi Stadium}. It found the stadium (step one) and stopped there instead of giving its capacity (step two). \\
+Scoring & The answer is actually correct but worded differently, so the automatic metric marks it wrong. & ``What was the U.S.\ Information Agency charged with doing during the Cold War?'' Correct: \emph{undermining the communist ideology}. Model: \emph{Undermining communism}. Another case: \emph{I-22} instead of \emph{Interstate 22}. \\
+\bottomrule
+\end{tabular}
+\vspace{8pt}
+\includegraphics[width=0.70\linewidth]{error_types.png}
+\captionof{figure}{What the wrong answers look like. Each bar is all wrong answers of the best single-shot system; the numbers are question counts.}\label{fig:error_types.png}
+\end{table}
+
+\paragraph{How often does each type occur?}
+Retrieval misses are counted directly. The other errors are split by F1: a partly right answer (F1\,$>$\,0) is often a scoring problem, while an answer with no overlap (F1\,=\,0) is a real mistake (Figure~\ref{fig:error_types.png}). On SQuAD, retrieval causes only 5 of the 90 errors and distraction about 9 (estimated against the oracle run), so most errors come from the reader. On HotpotQA the errors are spread out: 21 retrieval misses, about 29 from distractors and about 67 reasoning or scoring errors.
+
+\section{Ablation results}
+\paragraph{Reader ablation:}
+Accuracy without context, with the best retrieved context and with only the gold paragraphs is .107, .700 and .740 on SQuAD, and .155, .415 and .610 on HotpotQA. Retrieval loses 4 points on SQuAD and 19.5 on HotpotQA, while the reader misses 26 and 39 points even with perfect evidence.
+
+\fig{long_context.png}{0.78}{Long-context ablation: gold passage(s) plus $n$ high-scoring non-gold passages, with the gold placed at the start, middle or end of the context.}
+
+\paragraph{Long-context ablation:}
+Adding distractors to the gold passages hurts far more on HotpotQA (Figure~\ref{fig:long_context.png}). There, accuracy falls from .610 to .50--.53 with two distractors and to .37--.42 with twenty; on SQuAD it only falls from .740 to .65--.67 with twenty. On HotpotQA, gold in the middle is worst for every number of distractors (with five: .470 at the start, .425 in the middle, .530 at the end), the ``lost in the middle'' effect. On SQuAD the differences stay under 5 points.
+
+\section{Multi-hop results (Task 6)}
+Our iterative retriever works in rounds. The LLM writes a query, we retrieve three new chunks, and the LLM updates its notes and writes the next query. After the last round it answers from the notes and all passages. Table~\ref{tab:iter} compares 3 rounds, 2 rounds, an early-stopping version and a version whose first round searches with the question itself.
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{HotpotQA: single-shot versus iterative retrieval, with three new chunks per round. LLM calls, tokens and latency are per question.}
+\label{tab:iter}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+& & & & \multicolumn{2}{c}{Acc} & & & & \\
+\cmidrule(lr){5-6}
+System & Chunks & All-gold & Acc & Bridge & Comparison & LLM calls & Tokens & \shortstack{Median\\(s)} & \shortstack{GPU\\hours} \\
+\midrule
+dense $k=5$ & 5 & .765 & .400 & .371 & .567 & 1 & 729 & 0.50 & 0.70 \\
+dense $k=10$ & 10 & .860 & .415 & .388 & .567 & 1 & 1471 & 0.98 & 1.91 \\
+iterative, 2 rounds & 6 & .560 & .330 & .282 & .600 & 3 & 1982 & 3.96 & 1.76 \\
+iterative, 3 rounds & 9 & .895 & .475 & .459 & .567 & 4 & 2713 & 6.81 & 3.15 \\
+\quad + stopping & 8.3 & .855 & .485 & .459 & .633 & 3.9 & 2603 & 6.81 & 3.01 \\
+\quad question first & 9 & \textbf{.895} & \textbf{.520} & \textbf{.494} & \textbf{.667} & 3 & 2625 & 5.85 & 3.06 \\
+oracle & 2 & 1 & .610 & .600 & .667 & 1 & 315 & 0.29 & 0.25 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Does it beat single-shot retrieval?}
+Yes, with three rounds. With 9 chunks it finds both paragraphs more often than dense retrieval with 10 (.895 against .860), and accuracy reaches .475, or .520 when the first round uses the question. That is 10.5 points above dense $k=10$, with a standard error of about 3.5 points. Two rounds are not enough, because the first LLM query only targets the first fact. Starting from the question gives both paragraphs after round 1 for 127 questions, against 92 with an LLM-written query. The early-stopping version rarely stops (2.78 of 3 rounds on average).
+
+\paragraph{Which question types benefit?}
+The gain is on bridge questions, where accuracy goes from .388 with dense $k=10$ to .494, halving the gap to the oracle (.600). Comparison questions name both entities, so single-shot retrieval already finds both paragraphs and the change is within noise (30 questions).
+
+\paragraph{What does it cost?}
+The rounds run in sequence, so one question takes 5.9--6.8\,s instead of 0.5--1.0\,s, and the full HotpotQA dev set would need about 3.1 GPU hours instead of 0.7. For multi-hop questions the gain is worth it.
+
+\paragraph{Example traces:}
+\textbf{Trace 1, success:} The question was ``Which head coach has led their team for a longer period of time, Tim Cluess or Steve Prohm?''. In round 1 the system found Prohm's Iowa State page. It then searched for ``How long did Tim Cluess coach his team for?'' and found the Iona Gaels page in round 2. Both pages are gold, and the system answered \emph{Tim Cluess}, which is correct.
+
+\textbf{Trace 2, query drift:} For ``Black Book starred the actress and writer of what heritage?'' (correct answer: \emph{Dutch}), the notes picked the wrong actress, Carice van Houten instead of Halina Reijn. Every later round searched for van Houten, so Reijn's page never came up. A passage about Eulalie Spence slipped into the notes instead, and the system answered \emph{British West Indian}.
+
+\textbf{Trace 3, fact lost in the notes:} For ``A Pair of Brown Eyes and Wild Mountain Thyme is based from what artists song?'' (correct answer: \emph{Francis McPeake}), both gold paragraphs came back in round 1. But the notes left out the artist's name, and the system answered \emph{The Pogues}.
+
+\section{Conclusion}
+Retrieval lifts a 3B model from 11--16\% to 68--70\% accuracy on SQuAD and about 40\% on HotpotQA. On SQuAD the reader is now the bottleneck. On HotpotQA, iterative retrieval with notes finds the bridge paragraphs that single-shot methods miss and adds 10.5 points of accuracy, at 6 to 12 times the latency.
+
+\section*{Declaration of AI use}
+We used AI assistants as a study aid throughout this lab. Our goal was to understand the material better and learn it in more depth, not to have the work done for us. We ran all experiments ourselves and checked every number in the report against the notebook outputs.
 
 \end{document}
